@@ -56,6 +56,9 @@ app = FastAPI(title="Distributed URL Shortener", version="0.3.0", lifespan=lifes
 class CreateLinkRequest(BaseModel):
     long_url: str
 
+def get_client_ip(request: Request) -> str:
+    """反向代理后面取真实客户端 IP，取不到则退回连接对端 IP"""
+    return request.headers.get("x-real-ip") or request.client.host
 
 @app.get("/health")
 async def health_check():
@@ -91,7 +94,7 @@ async def create_short_link(
     db: AsyncSession = Depends(get_db),
 ):
     """创建一个新的短链接"""
-    client_ip = request.client.host
+    client_ip = get_client_ip(request)
     bucket_key = f"ratelimit:{client_ip}"
 
     allowed = await is_allowed(
@@ -136,7 +139,7 @@ async def redirect_to_long_url(
     # 先查缓存
     cached_url = await get_cached_long_url(short_code)
     if cached_url is not None:
-        await record_click(short_code, request.client.host)
+        await record_click(short_code, get_client_ip(request))
         return RedirectResponse(url=cached_url)
 
     # 缓存未命中，查数据库
@@ -149,6 +152,7 @@ async def redirect_to_long_url(
         raise HTTPException(status_code=404, detail="短链接不存在")
 
     await set_cached_long_url(short_code, link.long_url)
-    await record_click(short_code, request.client.host)
+    await record_click(short_code, get_client_ip(request))
 
     return RedirectResponse(url=link.long_url)
+
