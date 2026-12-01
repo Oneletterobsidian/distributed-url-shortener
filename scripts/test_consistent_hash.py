@@ -6,15 +6,26 @@
     python -m scripts.test_consistent_hash
 """
 
+import hashlib
+
 from app.consistent_hash import ConsistentHashRing
+
+
+def stable_hash(key: str) -> int:
+    """
+    和一致性哈希环用同一种哈希（md5），两种方案的对比才公平，结果也每次都一样。
+    不用 Python 内置的 hash()：它对字符串每次启动都会换一个随机种子（PYTHONHASHSEED），
+    同一个短码每次运行算出的值都不同，取模的迁移比例会在 74%~75% 之间来回变。
+    """
+    return int.from_bytes(hashlib.md5(key.encode("utf-8")).digest(), byteorder="big")
 
 
 def simulate_naive_hash_remap(short_codes: list[str], old_node_count: int, new_node_count: int) -> float:
     """模拟"普通哈希取模"方式，节点数变化后，数据重新分布的比例"""
     changed = 0
     for code in short_codes:
-        old_node = hash(code) % old_node_count
-        new_node = hash(code) % new_node_count
+        old_node = stable_hash(code) % old_node_count
+        new_node = stable_hash(code) % new_node_count
         if old_node != new_node:
             changed += 1
     return changed / len(short_codes) * 100
