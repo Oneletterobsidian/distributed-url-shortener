@@ -101,4 +101,4 @@ async def test_viewing_detail_does_not_count_as_a_click(client):
     await client.get(f"/links/{short_code}")
     stats = await client.get(f"/links/{short_code}/stats")
 
-    assert stats.json()["unique_visitors"] == 0
+    assert stats.json()["unique_visitors_30d"] == 0

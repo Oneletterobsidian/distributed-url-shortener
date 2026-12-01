@@ -106,7 +106,7 @@ async def test_click_is_recorded_in_background(client):
     await client.get(f"/{short_code}", follow_redirects=False)
     stats = await client.get(f"/links/{short_code}/stats")
 
-    assert stats.json()["unique_visitors"] == 1
+    assert stats.json()["unique_visitors_30d"] == 1
 
 
 # ---------- 创建（#9、N1）----------

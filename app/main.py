@@ -37,7 +37,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 from app.rate_limiter import is_allowed
 
-from app.analytics import record_click, get_unique_visitor_count
+from app.analytics import UV_WINDOW_DAYS, record_click, get_unique_visitor_count
 
 # 限流参数从环境变量读取（12-Factor：配置与代码分离），只在启动时读一次，改了要重启。
 # 默认值就是线上的值；压测创建接口时临时调大，避免测成“限流器的速度”。
@@ -234,9 +234,16 @@ async def get_link_detail(short_code: str, db: AsyncSession = Depends(get_db)):
 
 @app.get("/links/{short_code}/stats")
 async def get_link_stats(short_code: str):
-    """查询某个短链接的独立访客数(估算值)"""
+    """
+    查询某个短链接近 30 天的独立访客数（HyperLogLog 估算值，误差约 0.81%）。
+    字段名带上统计窗口，避免被误读成“全部历史的 UV”。
+    """
     unique_visitors = await get_unique_visitor_count(short_code)
-    return {"short_code": short_code, "unique_visitors": unique_visitors}
+    return {
+        "short_code": short_code,
+        "unique_visitors_30d": unique_visitors,
+        "window_days": UV_WINDOW_DAYS,
+    }
 
 # 注意：这个路由必须放在文件最后，因为它会匹配"任何路径"，
 # 如果放在/health、/之前，会抢先把这些请求当成short_code处理
