@@ -46,7 +46,7 @@ def install(monkeypatch, redis_client):
 
 async def create_link(client, long_url="https://www.anthropic.com"):
     response = await client.post("/links", json={"long_url": long_url})
-    assert response.status_code == 200
+    assert response.status_code == 201
     return response.json()["short_code"]
 
 
@@ -120,7 +120,7 @@ async def test_create_fails_open_when_redis_unreachable(client, fake_redis, monk
 
     response = await client.post("/links", json={"long_url": "https://example.com/a"})
 
-    assert response.status_code == 200
+    assert response.status_code == 201
     assert flaky.calls == ["evalsha"]
 
 

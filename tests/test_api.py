@@ -10,10 +10,14 @@ async def test_create_short_link_returns_short_code(client):
     response = await client.post(
         "/links", json={"long_url": "https://www.anthropic.com"}
     )
-    assert response.status_code == 200
+    # 创建成功：201 Created，并通过 Location 头指向新资源的详情接口
+    assert response.status_code == 201
     data = response.json()
     assert "short_code" in data
     assert data["long_url"] == "https://www.anthropic.com"
+    assert response.headers["location"] == f"/links/{data['short_code']}"
+    # 处理请求的实例编号是内部信息，不应出现在响应里
+    assert "created_by_instance" not in data
 
 
 @pytest.mark.asyncio

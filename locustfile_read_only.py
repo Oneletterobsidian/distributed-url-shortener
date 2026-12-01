@@ -22,7 +22,7 @@ def on_test_start(environment, **kwargs):
             response = client.post(
                 "/links", json={"long_url": f"https://example.com/preload-{i}"}
             )
-            if response.status_code == 200:
+            if response.status_code == 201:
                 SHARED_SHORT_CODES.append(response.json()["short_code"])
 
     print(f"预创建了 {len(SHARED_SHORT_CODES)} 个短链接供压测使用")

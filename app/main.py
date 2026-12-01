@@ -32,7 +32,7 @@ from app import models  # noqa: F401  确保models注册进Base.metadata
 from app.snowflake import SnowflakeGenerator, base62_encode, is_valid_short_code
 from sqlalchemy.exc import IntegrityError
 
-from fastapi import Request
+from fastapi import Request, Response
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 from app.rate_limiter import is_allowed
@@ -47,6 +47,11 @@ RATE_LIMIT_REFILL_RATE = float(os.getenv("RATE_LIMIT_REFILL_RATE", "1"))    # �
 logger = logging.getLogger(__name__)
 
 INSTANCE_ID = os.getenv("INSTANCE_ID", "unknown")
+
+# 对外的访问地址，用来拼出完整的短链接。显式配置，而不是从请求的 Host 头推断：
+# 服务前面通常还有 Nginx / CDN，应用自己推断不可靠（我们的 Nginx 转发的 Host 就不带端口）；
+# 而且 Host 头由客户端提交，用它拼链接有 Host 头注入的风险。
+PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "http://localhost:8000").rstrip("/")
 
 # 把INSTANCE_ID(字符串"1"/"2"/"3")转成整数当作雪花算法的机器ID
 # 如果不是纯数字(比如本地不通过docker-compose直接跑的情况)，兜底用0
@@ -135,10 +140,11 @@ async def root():
     return {"message": "Distributed URL Shortener - Step 3 完成", "instance": INSTANCE_ID}
 
 
-@app.post("/links")
+@app.post("/links", status_code=201)
 async def create_short_link(
     payload: CreateLinkRequest,
     request: Request,
+    response: Response,
     db: AsyncSession = Depends(get_db),
 ):
     """创建一个新的短链接"""
@@ -191,12 +197,40 @@ async def create_short_link(
         if ttl is not None:
             await set_cached_long_url(short_code, payload.long_url, ttl)
 
+    # REST：创建成功返回 201 Created，并用 Location 头告诉客户端新资源在哪里（详情接口）。
+    # 不返回 created_by_instance：哪个实例处理了请求是内部信息，不该暴露给客户端（数据库里仍然保留）。
+    response.headers["Location"] = f"/links/{short_code}"
     return {
         "short_code": short_code,
         "long_url": payload.long_url,
-        "created_by_instance": INSTANCE_ID,
         "expires_at": expires_at.isoformat() if expires_at else None,
     }
+
+@app.get("/links/{short_code}")
+async def get_link_detail(short_code: str, db: AsyncSession = Depends(get_db)):
+    """
+    短链接详情（创建接口的 Location 头指向这里），给程序、管理界面或预览功能用。
+    直接查数据库、不走缓存：访问量低，而且要返回 created_at 等缓存里没有的字段。
+    已过期的链接照常返回 200，并标记 is_expired：资源记录本身还在，只是不能再用来跳转
+    （“不能跳转”的 410 是跳转接口的语义）。
+    """
+    if not is_valid_short_code(short_code):
+        raise HTTPException(status_code=404, detail="短链接不存在")
+
+    link = await db.get(models.ShortLink, short_code)
+    if link is None:
+        raise HTTPException(status_code=404, detail="短链接不存在")
+
+    expires_at = models.as_utc(link.expires_at) if link.expires_at else None
+    return {
+        "short_code": link.short_code,
+        "short_url": f"{PUBLIC_BASE_URL}/{link.short_code}",
+        "long_url": link.long_url,
+        "created_at": models.as_utc(link.created_at).isoformat(),
+        "expires_at": expires_at.isoformat() if expires_at else None,
+        "is_expired": expires_at is not None and expires_at <= models.utc_now(),
+    }
+
 
 @app.get("/links/{short_code}/stats")
 async def get_link_stats(short_code: str):

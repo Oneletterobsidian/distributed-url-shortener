@@ -15,7 +15,7 @@ class ShortenerUser(HttpUser):
         response = self.client.post(
             "/links", json={"long_url": "https://www.anthropic.com"}
         )
-        if response.status_code == 200:
+        if response.status_code == 201:
             self.short_code = response.json()["short_code"]
         else:
             self.short_code = None

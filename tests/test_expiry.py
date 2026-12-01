@@ -37,7 +37,7 @@ async def test_invalid_expires_in_seconds_is_rejected(client, value):
 @pytest.mark.asyncio
 async def test_link_without_expiry_never_expires(client):
     response = await create(client)
-    assert response.status_code == 200
+    assert response.status_code == 201
     assert response.json()["expires_at"] is None
 
 

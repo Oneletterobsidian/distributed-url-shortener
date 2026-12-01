@@ -24,7 +24,7 @@ class WriteOnlyUser(HttpUser):
             catch_response=True,
         ) as response:
             # 只有真正创建成功才算成功；429 说明限流没放开，要算作失败，避免数据被污染
-            if response.status_code == 200:
+            if response.status_code == 201:
                 response.success()
             else:
                 response.failure(f"status {response.status_code}")

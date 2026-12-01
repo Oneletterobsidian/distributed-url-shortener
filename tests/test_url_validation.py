@@ -43,7 +43,7 @@ async def test_invalid_long_url_is_rejected_with_422(client, long_url):
 )
 async def test_valid_long_url_is_accepted_and_stored_unchanged(client, long_url):
     response = await client.post("/links", json={"long_url": long_url})
-    assert response.status_code == 200
+    assert response.status_code == 201
     # 按原样存储：不加结尾斜杠，不改大小写
     assert response.json()["long_url"] == long_url
 
