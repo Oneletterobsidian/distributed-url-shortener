@@ -4,22 +4,32 @@
 第2步：数据模型设计 ✅
 第3步：短码生成算法 ✅
 """
-from app.cache import get_cached_long_url, set_cached_long_url
+from app.cache import (
+    GONE_MARKER,
+    NOT_FOUND_MARKER,
+    cache_ttl_seconds,
+    get_cached_long_url,
+    set_cached_long_url,
+    set_negative_cache,
+)
 
 import logging
 import os
+from datetime import timedelta
 from contextlib import asynccontextmanager
 
 import redis.asyncio as redis
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel
+from urllib.parse import urlsplit
+
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import Base, engine, get_db
 from app import models  # noqa: F401  确保models注册进Base.metadata
-from app.snowflake import SnowflakeGenerator, base62_encode
+from app.snowflake import SnowflakeGenerator, base62_encode, is_valid_short_code
 from sqlalchemy.exc import IntegrityError
 
 from fastapi import Request
@@ -58,8 +68,40 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Distributed URL Shortener", version="0.3.0", lifespan=lifespan)
 
+MAX_LONG_URL_LENGTH = 2048   # 业界常用上限，不是标准规定
+ALLOWED_URL_SCHEMES = {"http", "https"}
+
+# 链接有效期的范围。设上限是为了防止传入极大的数，算过期时间时溢出报错。
+MIN_EXPIRES_IN_SECONDS = 1
+MAX_EXPIRES_IN_SECONDS = 10 * 365 * 24 * 3600   # 10 年
+
+
 class CreateLinkRequest(BaseModel):
-    long_url: str
+    long_url: str = Field(max_length=MAX_LONG_URL_LENGTH)
+    # 可选：链接从创建起多少秒后失效。不传就永久有效。
+    expires_in_seconds: int | None = Field(
+        default=None, ge=MIN_EXPIRES_IN_SECONDS, le=MAX_EXPIRES_IN_SECONDS
+    )
+
+    @field_validator("long_url")
+    @classmethod
+    def must_be_absolute_http_url(cls, value: str) -> str:
+        """
+        只接受带域名的 http / https 绝对地址，校验不合格时 FastAPI 返回 422。
+        - 协议用白名单：javascript:、data:、file: 这类地址一旦被前端渲染成链接，可能导致 XSS。
+        - 必须带域名："abc" 这种相对地址会跳回我们自己的域名；空字符串会形成重定向循环。
+        - 校验通过后按原样返回，不做规范化，存进数据库的就是用户提交的原文。
+        - 只检查格式，不去访问这个网址：那样会有 SSRF 风险，而且又慢又不可靠。
+        """
+        try:
+            parts = urlsplit(value)
+        except ValueError:
+            raise ValueError("long_url 不是合法的网址")
+        if parts.scheme.lower() not in ALLOWED_URL_SCHEMES:
+            raise ValueError("long_url 只支持 http 和 https")
+        if not parts.hostname:
+            raise ValueError("long_url 必须包含域名")
+        return value
 
 def get_client_ip(request: Request) -> str:
     """反向代理后面取真实客户端 IP，取不到则退回连接对端 IP"""
@@ -125,10 +167,18 @@ async def create_short_link(
     snowflake_id = snowflake_generator.next_id()
     short_code = base62_encode(snowflake_id)
 
+    now = models.utc_now()
+    expires_at = (
+        now + timedelta(seconds=payload.expires_in_seconds)
+        if payload.expires_in_seconds is not None
+        else None
+    )
+
     link = models.ShortLink(
         short_code=short_code,
         long_url=payload.long_url,
         created_by_instance=INSTANCE_ID,
+        expires_at=expires_at,
     )
     db.add(link)
     await db.commit()
@@ -136,12 +186,15 @@ async def create_short_link(
     # 预热缓存（尽力而为）。限流时 Redis 已经连不上，就不再白等一次超时；
     # 这条链接第一次被访问时会从数据库读取，再写进缓存。
     if redis_ok:
-        await set_cached_long_url(short_code, payload.long_url)
+        ttl = cache_ttl_seconds(expires_at, now)
+        if ttl is not None:
+            await set_cached_long_url(short_code, payload.long_url, ttl)
 
     return {
         "short_code": short_code,
         "long_url": payload.long_url,
         "created_by_instance": INSTANCE_ID,
+        "expires_at": expires_at.isoformat() if expires_at else None,
     }
 
 @app.get("/links/{short_code}/stats")
@@ -168,10 +221,18 @@ async def redirect_to_long_url(
     如果这次读缓存时 Redis 已经出错，后面就不再碰 Redis（不回写缓存、不记点击），
     避免同一个请求为同一个故障白等两次超时。
     """
+    # 格式不对的短码一定不存在：直接 404，不查缓存也不查数据库（挡掉一部分缓存穿透）
+    if not is_valid_short_code(short_code):
+        raise HTTPException(status_code=404, detail="短链接不存在")
+
     visitor_id = get_client_ip(request)
 
     # 先查缓存（Redis 出错时 cached_url 为 None，等同于未命中）
     cached_url, redis_ok = await get_cached_long_url(short_code)
+    if cached_url == NOT_FOUND_MARKER:
+        raise HTTPException(status_code=404, detail="短链接不存在")
+    if cached_url == GONE_MARKER:
+        raise HTTPException(status_code=410, detail="短链接已过期")
     if cached_url is not None:
         background_tasks.add_task(record_click, short_code, visitor_id)
         return RedirectResponse(url=cached_url)
@@ -182,11 +243,24 @@ async def redirect_to_long_url(
     )
     link = result.scalar_one_or_none()
 
+    # 查过数据库、确认不存在或已过期：缓存一个 60 秒的标记，同一个短码再来就不用查库（防缓存穿透）
     if link is None:
+        if redis_ok:
+            await set_negative_cache(short_code, NOT_FOUND_MARKER)
         raise HTTPException(status_code=404, detail="短链接不存在")
 
+    # 过期检查：缓存里的副本不会比链接活得久（TTL 取了较小值），
+    # 所以缓存命中的一定没过期；真正需要检查的是查数据库这条路径。
+    now = models.utc_now()
+    if link.expires_at is not None and models.as_utc(link.expires_at) <= now:
+        if redis_ok:
+            await set_negative_cache(short_code, GONE_MARKER)
+        raise HTTPException(status_code=410, detail="短链接已过期")
+
     if redis_ok:
-        await set_cached_long_url(short_code, link.long_url)
+        ttl = cache_ttl_seconds(link.expires_at, now)
+        if ttl is not None:
+            await set_cached_long_url(short_code, link.long_url, ttl)
         background_tasks.add_task(record_click, short_code, visitor_id)
 
     return RedirectResponse(url=link.long_url)

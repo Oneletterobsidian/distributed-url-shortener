@@ -6,9 +6,14 @@
     两个请求都读到"桶里还有1个令牌"，各自计算、各自写回，
     后写的会覆盖先写的，导致令牌被"超发"。
     Lua脚本能保证这段逻辑在Redis内部一次性、不被打断地执行完。
-"""
 
-import time
+时间取自 Redis 自己的时钟（redis.call('TIME')），而不是各个应用实例的时钟：
+    多台机器的时钟总有偏差，NTP 校准时还可能跳变。如果由实例传入时间，
+    时钟快的实例写入“未来的时间”后，别的实例算出的时间差为负、不补令牌（限得太严）；
+    反过来又会凭空多补令牌（限得太松）。所有实例共用 Redis 这一个时钟，就没有这个问题。
+    （当前部署 3 个实例在同一台机器上、共用时钟，这个问题不会出现，属于预防性修复。）
+    Redis 5 起脚本按“执行效果”复制，在写数据前调用 TIME 这种不确定的命令是允许的。
+"""
 
 from app.cache import redis_client
 
@@ -16,12 +21,14 @@ from app.cache import redis_client
 # KEYS[1]  = 这个限流桶在Redis里的key
 # ARGV[1]  = 桶的容量(capacity)
 # ARGV[2]  = 令牌生成速率(每秒生成多少个)
-# ARGV[3]  = 当前时间戳(毫秒)
 TOKEN_BUCKET_LUA = """
 local key = KEYS[1]
 local capacity = tonumber(ARGV[1])
 local refill_rate = tonumber(ARGV[2])
-local now = tonumber(ARGV[3])
+
+-- 用 Redis 的时钟：TIME 返回 {秒, 微秒}，换算成毫秒
+local t = redis.call("TIME")
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 
 -- 读取桶里现有的令牌数和上次更新时间，如果是第一次访问(key不存在)，
 -- 就当作"桶是满的、上次更新时间就是现在"
@@ -61,8 +68,5 @@ async def is_allowed(bucket_key: str, capacity: int, refill_rate: float) -> bool
     capacity: 桶的容量(最多能攒多少令牌，即能容忍的突发上限)
     refill_rate: 每秒生成多少个令牌(长期平均速率)
     """
-    now_ms = int(time.time() * 1000)
-    result = await redis_client.eval(
-        TOKEN_BUCKET_LUA, 1, bucket_key, capacity, refill_rate, now_ms
-    )
+    result = await redis_client.eval(TOKEN_BUCKET_LUA, 1, bucket_key, capacity, refill_rate)
     return result == 1

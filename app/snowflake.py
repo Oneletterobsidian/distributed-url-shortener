@@ -99,6 +99,17 @@ def base62_encode(num: int) -> str:
     return "".join(reversed(chars))
 
 
+# 短码的合法格式：只含 Base62 字符，长度 1~11。
+# 雪花 ID 的符号位固定为 0，最大是 2^63-1，编码后正好 11 位。
+MAX_SHORT_CODE_LENGTH = len(base62_encode((1 << 63) - 1))
+_BASE62_CHARS = frozenset(BASE62_ALPHABET)
+
+
+def is_valid_short_code(code: str) -> bool:
+    """格式不对的短码一定不存在，跳转接口可以直接返回 404，不用查缓存和数据库"""
+    return 0 < len(code) <= MAX_SHORT_CODE_LENGTH and all(c in _BASE62_CHARS for c in code)
+
+
 def generate_short_code(machine_id: int, generator: SnowflakeGenerator) -> str:
     """对外暴露的入口函数：生成一个雪花ID，再编码成短码字符串"""
     snowflake_id = generator.next_id()

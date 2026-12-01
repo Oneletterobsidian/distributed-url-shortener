@@ -14,6 +14,15 @@ def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def as_utc(value: datetime) -> datetime:
+    """
+    统一成带时区的 UTC 时间再比较。
+    PostgreSQL 读出来的是带时区的时间；测试用的 SQLite 不保存时区，读出来是“裸”时间，
+    两者直接比较会报错，所以没有时区的一律按 UTC 处理。
+    """
+    return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+
+
 class ShortLink(Base):
     """短码 -> 长链接的核心映射表。短码本身做主键（自然键）。"""
 
