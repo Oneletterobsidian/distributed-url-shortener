@@ -34,6 +34,10 @@ services:
         DATABASE_URL: postgresql+asyncpg://postgres:postgres@postgres:5432/urlshortener
         REDIS_URL: redis://redis:6379/0
         INSTANCE_ID: "1"
+        # 不设置时用默认值；压测创建接口时可临时调大，例如 PowerShell：
+        #   $env:RATE_LIMIT_CAPACITY = "100000"; $env:RATE_LIMIT_REFILL_RATE = "100000"; docker compose up -d
+        RATE_LIMIT_CAPACITY: ${RATE_LIMIT_CAPACITY:-5}
+        RATE_LIMIT_REFILL_RATE: ${RATE_LIMIT_REFILL_RATE:-1}
       depends_on:
         postgres:
           condition: service_healthy
@@ -46,6 +50,8 @@ services:
       DATABASE_URL: postgresql+asyncpg://postgres:postgres@postgres:5432/urlshortener
       REDIS_URL: redis://redis:6379/0
       INSTANCE_ID: "2"
+      RATE_LIMIT_CAPACITY: ${RATE_LIMIT_CAPACITY:-5}
+      RATE_LIMIT_REFILL_RATE: ${RATE_LIMIT_REFILL_RATE:-1}
     depends_on:
       postgres:
         condition: service_healthy
@@ -58,6 +64,8 @@ services:
       DATABASE_URL: postgresql+asyncpg://postgres:postgres@postgres:5432/urlshortener
       REDIS_URL: redis://redis:6379/0
       INSTANCE_ID: "3"
+      RATE_LIMIT_CAPACITY: ${RATE_LIMIT_CAPACITY:-5}
+      RATE_LIMIT_REFILL_RATE: ${RATE_LIMIT_REFILL_RATE:-1}
     depends_on:
       postgres:
         condition: service_healthy

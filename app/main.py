@@ -39,8 +39,10 @@ from app.rate_limiter import is_allowed
 
 from app.analytics import record_click, get_unique_visitor_count
 
-RATE_LIMIT_CAPACITY = 5       # 桶容量：最多允许5个突发请求
-RATE_LIMIT_REFILL_RATE = 1    # 每秒生成1个令牌(长期平均限速:1次/秒)
+# 限流参数从环境变量读取（12-Factor：配置与代码分离），只在启动时读一次，改了要重启。
+# 默认值就是线上的值；压测创建接口时临时调大，避免测成“限流器的速度”。
+RATE_LIMIT_CAPACITY = int(os.getenv("RATE_LIMIT_CAPACITY", "5"))            # 桶容量：最多允许5个突发请求
+RATE_LIMIT_REFILL_RATE = float(os.getenv("RATE_LIMIT_REFILL_RATE", "1"))    # 每秒生成1个令牌(长期平均限速:1次/秒)
 
 logger = logging.getLogger(__name__)
 
