@@ -59,6 +59,11 @@ redis.call("EXPIRE", key, 3600)
 return allowed
 """
 
+# 注册脚本：之后每次调用只发 40 位的 SHA1（EVALSHA），不再发整段脚本文本。
+# Redis 本来就会按 SHA1 缓存编译结果，重复 EVAL 并不会重新编译；省下的是每次的网络传输和 SHA1 计算。
+# 如果 Redis 重启、脚本缓存被清空，redis-py 收到 NOSCRIPT 后会自动重新加载脚本再执行。
+_token_bucket_script = redis_client.register_script(TOKEN_BUCKET_LUA)
+
 
 async def is_allowed(bucket_key: str, capacity: int, refill_rate: float) -> bool:
     """
@@ -68,5 +73,8 @@ async def is_allowed(bucket_key: str, capacity: int, refill_rate: float) -> bool
     capacity: 桶的容量(最多能攒多少令牌，即能容忍的突发上限)
     refill_rate: 每秒生成多少个令牌(长期平均速率)
     """
-    result = await redis_client.eval(TOKEN_BUCKET_LUA, 1, bucket_key, capacity, refill_rate)
+    # 显式传入当前的 redis_client（测试里会被替换成 fakeredis）
+    result = await _token_bucket_script(
+        keys=[bucket_key], args=[capacity, refill_rate], client=redis_client
+    )
     return result == 1

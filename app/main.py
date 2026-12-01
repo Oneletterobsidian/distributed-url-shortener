@@ -18,7 +18,6 @@ import os
 from datetime import timedelta
 from contextlib import asynccontextmanager
 
-import redis.asyncio as redis
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
 from fastapi.responses import RedirectResponse
 from urllib.parse import urlsplit
@@ -28,6 +27,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import Base, engine, get_db
+from app import cache as cache_module
 from app import models  # noqa: F401  确保models注册进Base.metadata
 from app.snowflake import SnowflakeGenerator, base62_encode, is_valid_short_code
 from sqlalchemy.exc import IntegrityError
@@ -46,7 +46,6 @@ RATE_LIMIT_REFILL_RATE = float(os.getenv("RATE_LIMIT_REFILL_RATE", "1"))    # �
 
 logger = logging.getLogger(__name__)
 
-REDIS_URL = os.getenv("REDIS_URL", "redis://redis:6379/0")
 INSTANCE_ID = os.getenv("INSTANCE_ID", "unknown")
 
 # 把INSTANCE_ID(字符串"1"/"2"/"3")转成整数当作雪花算法的机器ID
@@ -120,11 +119,11 @@ async def health_check():
     except Exception as e:
         status["postgres"] = f"error: {e}"
 
+    # 复用全局的 redis_client：检查的是真正处理请求的那个连接池，并继承它的 50ms / 100ms 超时。
+    # 原来每次都新建一个客户端，既要重新握手建连，又没有超时，Redis 卡住时 /health 也会一直卡住。
     try:
-        r = redis.from_url(REDIS_URL)
-        await r.ping()
+        await cache_module.redis_client.ping()
         status["redis"] = "ok"
-        await r.aclose()
     except Exception as e:
         status["redis"] = f"error: {e}"
 
@@ -237,7 +236,7 @@ async def redirect_to_long_url(
         raise HTTPException(status_code=410, detail="短链接已过期")
     if cached_url is not None:
         background_tasks.add_task(record_click, short_code, visitor_id)
-        return RedirectResponse(url=cached_url)
+        return RedirectResponse(url=cached_url, status_code=307)
 
     # 缓存未命中，查数据库
     result = await db.execute(
@@ -265,5 +264,5 @@ async def redirect_to_long_url(
             await set_cached_long_url(short_code, link.long_url, ttl)
         background_tasks.add_task(record_click, short_code, visitor_id)
 
-    return RedirectResponse(url=link.long_url)
+    return RedirectResponse(url=link.long_url, status_code=307)
 

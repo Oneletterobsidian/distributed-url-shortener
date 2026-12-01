@@ -14,7 +14,7 @@ import app.cache as cache_module
 import app.rate_limiter as rate_limiter_module
 from app.main import app
 
-ALL_METHODS = ("get", "set", "pfadd", "pfcount", "eval")
+ALL_METHODS = ("get", "set", "pfadd", "pfcount", "evalsha", "script_load")
 
 
 class FlakyRedis:
@@ -121,7 +121,7 @@ async def test_create_fails_open_when_redis_unreachable(client, fake_redis, monk
     response = await client.post("/links", json={"long_url": "https://example.com/a"})
 
     assert response.status_code == 200
-    assert flaky.calls == ["eval"]
+    assert flaky.calls == ["evalsha"]
 
 
 @pytest.mark.asyncio
@@ -147,7 +147,7 @@ async def test_create_does_not_fail_open_on_redis_command_error(
     命令本身出错（比如 Lua 脚本 bug）不是“Redis 不可用”，不能放行，
     要返回 500 让问题暴露出来，否则限流器会悄悄失效。
     """
-    install(monkeypatch, FlakyRedis(fake_redis, ["eval"], ResponseError("script bug")))
+    install(monkeypatch, FlakyRedis(fake_redis, ["evalsha"], ResponseError("script bug")))
 
     transport = ASGITransport(app=app, raise_app_exceptions=False)
     async with AsyncClient(transport=transport, base_url="http://test") as raw_client:

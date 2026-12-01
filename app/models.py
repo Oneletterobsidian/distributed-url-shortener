@@ -40,7 +40,15 @@ class ShortLink(Base):
 
 
 class ClickEvent(Base):
-    """每一次点击的精确记录，短码作为外键指向ShortLink表。"""
+    """
+    每一次点击的精确记录，短码作为外键指向ShortLink表。
+
+    【预留、未接入】这张表会被建出来，但目前没有任何代码写入它，表永远是空的。
+    UV 统计只用了 Redis HyperLogLog（见 app/analytics.py）。
+    没有接入的原因：如果每次跳转都同步写这张表，按压测的约 1,600 RPS 算，一天约 1.4 亿行，
+    数据库会先成为瓶颈，而且写入压力落在最核心的跳转链路上。
+    如果要做，应该让跳转只发消息（消息队列），再由后台批量写入专门的分析库。
+    """
 
     __tablename__ = "click_events"
 
