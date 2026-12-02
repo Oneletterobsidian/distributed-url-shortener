@@ -621,6 +621,60 @@
     {
       "id": 13,
       "type": "stat",
+      "title": "Redis 熔断器状态（0 关闭 / 1 打开 / 2 半开）",
+      "description": "打开时所有请求绕过缓存直接查数据库；5 秒后进入半开，放 1 个请求试探 Redis",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 36,
+        "w": 12,
+        "h": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "redis_circuit_state",
+          "legendFormat": "{{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "type": "stat",
       "title": "实例存活（up）",
       "description": "Prometheus 能否抓到每个实例的 /metrics",
       "datasource": {
@@ -630,7 +684,7 @@
       "gridPos": {
         "x": 0,
         "y": 36,
-        "w": 24,
+        "w": 12,
         "h": 5
       },
       "fieldConfig": {

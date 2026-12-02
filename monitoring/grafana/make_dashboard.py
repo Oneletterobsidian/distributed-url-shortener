@@ -93,7 +93,10 @@ panel("限流决策", [('sum by (result) (rate(rate_limit_decisions_total[1m]))'
       description="allowed / rejected / fail_open（Redis 不可用时放行）")
 
 # ---- row 6: scrape health ----
-panel("实例存活（up）", [('up{job="api"}', "{{instance}}")], 0, 36, w=24, h=5, kind="stat",
+panel("Redis 熔断器状态（0 关闭 / 1 打开 / 2 半开）", [('redis_circuit_state', "{{instance}}")], 12, 36, w=12, h=5,
+      kind="stat", thresholds=[{"color": "green", "value": None}, {"color": "red", "value": 1}],
+      description="打开时所有请求绕过缓存直接查数据库；5 秒后进入半开，放 1 个请求试探 Redis")
+panel("实例存活（up）", [('up{job="api"}', "{{instance}}")], 0, 36, w=12, h=5, kind="stat",
       thresholds=[{"color": "red", "value": None}, {"color": "green", "value": 1}],
       description="Prometheus 能否抓到每个实例的 /metrics")
 

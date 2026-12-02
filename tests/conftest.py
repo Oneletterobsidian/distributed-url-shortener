@@ -10,6 +10,15 @@ from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 
 from app.database import Base, get_db
 from app.main import app
+from app.redis_guard import redis_breaker
+
+
+@pytest.fixture(autouse=True)
+def reset_redis_breaker():
+    """熔断器的状态保存在进程里，每个测试前后都重置，避免上一个测试的失败让下一个测试一开始就处于熔断状态"""
+    redis_breaker.reset()
+    yield
+    redis_breaker.reset()
 
 
 @pytest.fixture

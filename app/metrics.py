@@ -11,9 +11,8 @@ Prometheus 指标：每个 api 实例在 /metrics 暴露，由 Prometheus 定时
 """
 
 import time
-from contextlib import asynccontextmanager
 
-from prometheus_client import Counter, Histogram
+from prometheus_client import Counter, Gauge, Histogram
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import RedisError
 from redis.exceptions import TimeoutError as RedisTimeoutError
@@ -47,7 +46,7 @@ REDIS_LATENCY = Histogram(
              0.025, 0.04, 0.05, 0.075, 0.1, 0.25),
 )
 
-# kind: timeout（等不到）/ connection（连不上）/ response（命令本身出错）
+# kind: timeout（等不到）/ connection（连不上）/ response（命令本身出错）/ circuit_open（被熔断器拒绝，没有访问 Redis）
 REDIS_ERRORS = Counter(
     "redis_errors_total",
     "Redis 命令失败次数",
@@ -61,26 +60,20 @@ RATE_LIMIT_DECISIONS = Counter(
     ["result"],
 )
 
+# Redis 熔断器状态：0 = 关闭（正常），1 = 打开（熔断），2 = 半开（试探）
+REDIS_CIRCUIT_STATE = Gauge(
+    "redis_circuit_state",
+    "Redis 熔断器状态：0 关闭，1 打开，2 半开",
+)
+
 
 def redis_error_kind(error: RedisError) -> str:
+    """timeout = 等不到；connection = 连不上；response = 命令本身出错"""
     if isinstance(error, RedisTimeoutError):
         return "timeout"
     if isinstance(error, RedisConnectionError):
         return "connection"
     return "response"
-
-
-@asynccontextmanager
-async def observe_redis(command: str):
-    """给一次 Redis 调用计时；失败时按类型计数，然后照常把异常抛给调用方处理"""
-    start = time.perf_counter()
-    try:
-        yield
-    except RedisError as e:
-        REDIS_ERRORS.labels(command=command, kind=redis_error_kind(e)).inc()
-        raise
-    finally:
-        REDIS_LATENCY.labels(command=command).observe(time.perf_counter() - start)
 
 
 class MetricsMiddleware:

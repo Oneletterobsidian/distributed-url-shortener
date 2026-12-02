@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 from redis.exceptions import RedisError
 
 from app.cache import redis_client
-from app.metrics import observe_redis
+from app.redis_guard import guarded_redis
 from app.models import utc_now
 
 logger = logging.getLogger(__name__)
@@ -45,9 +45,9 @@ async def record_click(short_code: str, visitor_id: str) -> None:
     """
     key = day_key(short_code, utc_now())
     try:
-        async with observe_redis("pfadd"):
+        async with guarded_redis("pfadd"):
             await redis_client.pfadd(key, visitor_id)
-        async with observe_redis("expire"):
+        async with guarded_redis("expire"):
             await redis_client.expire(key, HLL_DAY_KEY_TTL_SECONDS)
     except RedisError as e:
         logger.warning("record_click failed, click dropped: %r", e)
@@ -55,5 +55,5 @@ async def record_click(short_code: str, visitor_id: str) -> None:
 
 async def get_unique_visitor_count(short_code: str) -> int:
     """近 30 天的独立访客数估算值（多个 key 取并集后估算，误差约 0.81%）"""
-    async with observe_redis("pfcount"):
+    async with guarded_redis("pfcount"):
         return await redis_client.pfcount(*window_keys(short_code, utc_now()))

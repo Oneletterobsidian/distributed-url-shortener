@@ -26,6 +26,18 @@ groups:
         annotations:
           summary: "5xx 占比超过 5%（当前 {{ $value | humanizePercentage }}）"
 
+      # 按接口单独计算：故障注入 S4（数据库锁表）、S5（数据库停止）中创建接口 100% 失败了 2 分钟，
+      # 但它在总流量里只占约 0.06%，被大量正常的跳转稀释，上面那条按全部请求算的告警没有触发。
+      - alert: CreateLinkErrors
+        expr: |
+          sum(rate(http_requests_total{route="/links",method="POST",status=~"5.."}[1m]))
+            / clamp_min(sum(rate(http_requests_total{route="/links",method="POST"}[1m])), 1e-9) > 0.05
+        for: 1m
+        labels:
+          severity: page
+        annotations:
+          summary: "创建接口 5xx 占比超过 5%（当前 {{ $value | humanizePercentage }}）"
+
       - alert: RedirectLatencyHigh
         expr: |
           histogram_quantile(0.99,
@@ -39,18 +51,28 @@ groups:
 
       # ---------- 原因 ----------
       # 这两条按“比例”而不是“次数”判断。实测：api 自身 CPU 跑满时，Redis 本身正常，
-      # 但仍有约 0.04% 的调用超过 50ms 超时（应用来不及处理回复），旧规则“次数 > 0”因此误报。
-      # 阈值 5%：比过载噪声高 100 多倍，不再误报；又远低于 100%（Redis 全挂），
-      # 还能发现 Redis 变慢、网络抖动、单个实例连不上这类部分失败（灰色故障）。
+      # 但仍有约 0.04%（最高 0.05%）的调用超过 50ms 超时（应用来不及处理回复），旧规则“次数 > 0”因此误报。
+      #
+      # RedisErrors 阈值 1%：故障注入 S3（Redis 每秒暂停 200ms 的灰色故障）实测失败比例约 3.6%，
+      # 当时的 5% 阈值没有触发，而用户的 P95 已经从 6ms 升到 55ms。
+      # 1% 能发现 S3 这类故障，又比过载噪声高 20 倍。熔断期间被拒绝的调用也计入错误，比例保持接近 100%。
       - alert: RedisErrors
         expr: |
           sum(rate(redis_errors_total[1m]))
-            / clamp_min(sum(rate(redis_command_duration_seconds_count[1m])), 1e-9) > 0.05
+            / clamp_min(sum(rate(redis_command_duration_seconds_count[1m])), 1e-9) > 0.01
         for: 1m
         labels:
           severity: warning
         annotations:
-          summary: "Redis 调用失败率超过 5%（当前 {{ $value | humanizePercentage }}），缓存和统计正在降级"
+          summary: "Redis 调用失败率超过 1%（当前 {{ $value | humanizePercentage }}），缓存和统计正在降级"
+
+      - alert: RedisCircuitOpen
+        expr: max(redis_circuit_state) >= 1
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "至少一个实例的 Redis 熔断器处于打开或半开状态，所有请求正在绕过缓存"
 
       - alert: RateLimiterFailingOpen
         expr: |

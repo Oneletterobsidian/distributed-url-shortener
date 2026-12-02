@@ -15,7 +15,7 @@ from datetime import datetime
 import redis.asyncio as redis
 from redis.exceptions import RedisError
 
-from app.metrics import observe_redis
+from app.redis_guard import guarded_redis
 from app.models import as_utc
 
 logger = logging.getLogger(__name__)
@@ -83,7 +83,7 @@ async def get_cached_long_url(short_code: str) -> tuple[str | None, bool]:
       同一个请求里就不要再去回写缓存，否则要再白等一次超时。
     """
     try:
-        async with observe_redis("get"):
+        async with guarded_redis("get"):
             value = await redis_client.get(CACHE_KEY_PREFIX + short_code)
         return value, True
     except RedisError as e:
@@ -99,7 +99,7 @@ async def set_negative_cache(short_code: str, marker: str) -> None:
 async def set_cached_long_url(short_code: str, long_url: str, ttl_seconds: int) -> None:
     """写入缓存（尽力而为），带过期时间：Redis 出错时只记日志，不影响调用方"""
     try:
-        async with observe_redis("set"):
+        async with guarded_redis("set"):
             await redis_client.set(CACHE_KEY_PREFIX + short_code, long_url, ex=ttl_seconds)
     except RedisError as e:
         logger.warning("cache write failed, skipped: %r", e)
