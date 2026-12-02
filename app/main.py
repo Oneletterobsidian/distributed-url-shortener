@@ -20,6 +20,13 @@ from contextlib import asynccontextmanager
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
 from fastapi.responses import RedirectResponse
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+
+from app.metrics import (
+    CACHE_LOOKUPS,
+    RATE_LIMIT_DECISIONS,
+    MetricsMiddleware,
+)
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, field_validator
@@ -73,6 +80,17 @@ async def lifespan(app: FastAPI):
     yield
 
 app = FastAPI(title="Distributed URL Shortener", version="0.3.0", lifespan=lifespan)
+app.add_middleware(MetricsMiddleware)
+
+
+@app.get("/metrics", include_in_schema=False)
+async def metrics():
+    """
+    Prometheus 拉取指标的接口。必须注册在 "/{short_code}" 之前：
+    "metrics" 本身就是合法的短码格式，否则会被当成短码去查。
+    对外由 Nginx 屏蔽，只供内部的 Prometheus 访问。
+    """
+    return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 MAX_LONG_URL_LENGTH = 2048   # 业界常用上限，不是标准规定
 ALLOWED_URL_SCHEMES = {"http", "https"}
@@ -168,7 +186,12 @@ async def create_short_link(
         allowed = True
         redis_ok = False
 
-    if not allowed:
+    if not redis_ok:
+        RATE_LIMIT_DECISIONS.labels(result="fail_open").inc()
+    elif allowed:
+        RATE_LIMIT_DECISIONS.labels(result="allowed").inc()
+    else:
+        RATE_LIMIT_DECISIONS.labels(result="rejected").inc()
         raise HTTPException(status_code=429, detail="请求过于频繁，请稍后再试")
 
     snowflake_id = snowflake_generator.next_id()
@@ -272,12 +295,16 @@ async def redirect_to_long_url(
     # 先查缓存（Redis 出错时 cached_url 为 None，等同于未命中）
     cached_url, redis_ok = await get_cached_long_url(short_code)
     if cached_url == NOT_FOUND_MARKER:
+        CACHE_LOOKUPS.labels(result="not_found_marker").inc()
         raise HTTPException(status_code=404, detail="短链接不存在")
     if cached_url == GONE_MARKER:
+        CACHE_LOOKUPS.labels(result="gone_marker").inc()
         raise HTTPException(status_code=410, detail="短链接已过期")
     if cached_url is not None:
+        CACHE_LOOKUPS.labels(result="hit").inc()
         background_tasks.add_task(record_click, short_code, visitor_id)
         return RedirectResponse(url=cached_url, status_code=307)
+    CACHE_LOOKUPS.labels(result="miss" if redis_ok else "error").inc()
 
     # 缓存未命中，查数据库
     result = await db.execute(

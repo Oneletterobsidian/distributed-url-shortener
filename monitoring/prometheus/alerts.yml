@@ -1,0 +1,63 @@
+# Prometheus 告警规则。这里只在 Prometheus 页面（/alerts）上显示状态，没有接通知渠道（Alertmanager）。
+#
+# 分两类：
+# - 症状告警（severity: page）：用户已经能感觉到的问题，比如错误变多、变慢、实例挂了，需要有人马上处理。
+# - 原因提示（severity: warning）：系统在降级运行，用户暂时没感觉，但要尽快排查，比如 Redis 出错、限流器放行。
+# 只对“原因”告警容易误报和告警疲劳；只对“症状”告警又不知道根因，所以两类都有、级别不同。
+groups:
+  - name: url-shortener
+    rules:
+      # ---------- 症状 ----------
+      - alert: ApiInstanceDown
+        expr: up{job="api"} == 0
+        for: 30s
+        labels:
+          severity: page
+        annotations:
+          summary: "api 实例 {{ $labels.instance }} 无法抓取指标，可能已经宕机"
+
+      - alert: HighServerErrorRate
+        expr: |
+          sum(rate(http_requests_total{status=~"5.."}[1m]))
+            / clamp_min(sum(rate(http_requests_total[1m])), 1e-9) > 0.05
+        for: 1m
+        labels:
+          severity: page
+        annotations:
+          summary: "5xx 占比超过 5%（当前 {{ $value | humanizePercentage }}）"
+
+      - alert: RedirectLatencyHigh
+        expr: |
+          histogram_quantile(0.99,
+            sum by (le) (rate(http_request_duration_seconds_bucket{route="/{short_code}"}[1m]))
+          ) > 0.1
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: "跳转 P99 超过 100ms（当前 {{ $value | humanizeDuration }}）"
+
+      # ---------- 原因 ----------
+      # 这两条按“比例”而不是“次数”判断。实测：api 自身 CPU 跑满时，Redis 本身正常，
+      # 但仍有约 0.04% 的调用超过 50ms 超时（应用来不及处理回复），旧规则“次数 > 0”因此误报。
+      # 阈值 5%：比过载噪声高 100 多倍，不再误报；又远低于 100%（Redis 全挂），
+      # 还能发现 Redis 变慢、网络抖动、单个实例连不上这类部分失败（灰色故障）。
+      - alert: RedisErrors
+        expr: |
+          sum(rate(redis_errors_total[1m]))
+            / clamp_min(sum(rate(redis_command_duration_seconds_count[1m])), 1e-9) > 0.05
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Redis 调用失败率超过 5%（当前 {{ $value | humanizePercentage }}），缓存和统计正在降级"
+
+      - alert: RateLimiterFailingOpen
+        expr: |
+          sum(rate(rate_limit_decisions_total{result="fail_open"}[1m]))
+            / clamp_min(sum(rate(rate_limit_decisions_total[1m])), 1e-9) > 0.05
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "超过 5% 的创建请求因 Redis 不可用而跳过限流（当前 {{ $value | humanizePercentage }}）"

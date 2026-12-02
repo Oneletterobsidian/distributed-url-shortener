@@ -1,0 +1,18 @@
+# Prometheus 配置：每 5 秒从 3 个 api 实例拉取一次指标（pull 模式）
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+rule_files:
+  - alerts.yml
+
+scrape_configs:
+  # 分别抓取每个实例：各实例的计数器是独立的，在查询里用 sum() 合并
+  - job_name: api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["api1:8000", "api2:8000", "api3:8000"]
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

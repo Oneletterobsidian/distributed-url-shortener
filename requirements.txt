@@ -10,3 +10,4 @@ locust==2.32.1
 fakeredis==2.26.1
 aiosqlite==0.20.0
 lupa==2.1
+prometheus-client==0.21.0

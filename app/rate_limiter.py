@@ -16,6 +16,7 @@
 """
 
 from app.cache import redis_client
+from app.metrics import observe_redis
 
 # Lua脚本：令牌桶核心逻辑
 # KEYS[1]  = 这个限流桶在Redis里的key
@@ -74,7 +75,8 @@ async def is_allowed(bucket_key: str, capacity: int, refill_rate: float) -> bool
     refill_rate: 每秒生成多少个令牌(长期平均速率)
     """
     # 显式传入当前的 redis_client（测试里会被替换成 fakeredis）
-    result = await _token_bucket_script(
-        keys=[bucket_key], args=[capacity, refill_rate], client=redis_client
-    )
+    async with observe_redis("evalsha"):
+        result = await _token_bucket_script(
+            keys=[bucket_key], args=[capacity, refill_rate], client=redis_client
+        )
     return result == 1

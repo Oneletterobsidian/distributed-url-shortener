@@ -94,6 +94,35 @@ services:
       depends_on:
         - nginx
 
+  # 监控：Prometheus 每 5 秒直接从 api1~3 拉取 /metrics（不经过 Nginx，否则轮询会把三个实例混在一起）
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    volumes:
+      - ./monitoring/prometheus:/etc/prometheus:ro
+      - prometheusdata:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"   # 只绑定本机
+    depends_on:
+      - api1
+      - api2
+      - api3
+
+  # Grafana：匿名只读访问，仅适合本机开发环境；数据源和面板通过配置文件自动加载
+  grafana:
+    image: grafana/grafana:11.1.0
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafanadata:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"   # 只绑定本机
+    depends_on:
+      - prometheus
+
 volumes:
   pgdata:
   redisdata:
+  prometheusdata:
+  grafanadata:
